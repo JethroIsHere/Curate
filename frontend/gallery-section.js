@@ -3,8 +3,9 @@ document.addEventListener("DOMContentLoaded", () => {
     async function fetchAndRenderArtworks() {
         const grid = document.getElementById('masonryGrid');
         if (!grid) return;
+        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
         try {
-            const res = await fetch('http://192.168.86.172:5000/artworks');
+            const res = await fetch(`${API_BASE}/artworks`);
             const artworks = await res.json();
             let filteredEra = null;
             if (window.__galleryEraFilter) filteredEra = window.__galleryEraFilter;
@@ -17,17 +18,17 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             if (searchTerm) {
                 filteredArtworks = filteredArtworks.filter(a => {
-                    const hay = ((a.title||'') + ' ' + (a.author||a.artist||'') + ' ' + (a.era||a.movement||'') + ' ' + (a.description||a.context||'')).toLowerCase();
+                    const hay = ((a.title || '') + ' ' + (a.author || a.artist || '') + ' ' + (a.era || a.movement || '') + ' ' + (a.description || a.context || '')).toLowerCase();
                     return hay.indexOf(searchTerm) !== -1;
                 });
             }
-            
+
             // Pagination logic
             const pageSize = 8;
             let page = window.__galleryPage || 1;
             let pagedArtworks = filteredArtworks.slice(0, page * pageSize);
             grid.innerHTML = '';
-            
+
             // Decide columns: 4 for desktop, 2 for mobile
             const numCols = window.innerWidth >= 1024 ? 4 : 2;
             const columns = Array.from({ length: numCols }, () => {
@@ -36,12 +37,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 grid.appendChild(col);
                 return col;
             });
-            
+
             pagedArtworks.forEach((art, index) => {
                 const card = document.createElement('div');
                 card.className = 'artwork-card';
                 card.style.cursor = 'pointer';
-                
+
                 // Create image element
                 const img = document.createElement('img');
                 let imgFilename = art.image_filename || '';
@@ -50,13 +51,13 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
                 img.src = `assets/art_images/${imgFilename}`;
                 img.alt = art.title || 'Artwork';
-                
+
                 // If the exact filename is missing on disk, try common extensions before falling back
                 img.onerror = function tryAlternatives() {
                     const nameNoExt = (imgFilename || '').replace(/\.[^.]+$/, '');
                     const exts = ['.jpg', '.jpeg', '.png', '.gif'];
                     let tried = 0;
-                    const tryNext = function() {
+                    const tryNext = function () {
                         if (tried >= exts.length) {
                             img.src = 'assets/art_images/white-star.png';
                             img.onerror = null;
@@ -69,20 +70,20 @@ document.addEventListener("DOMContentLoaded", () => {
                     tryNext();
                 };
                 img.className = 'artwork-img';
-                img.onload = function() {
+                img.onload = function () {
                     if (img.naturalHeight > img.naturalWidth) {
                         img.classList.add('portrait');
                     }
                 };
-                
+
                 // Create description
                 const desc = document.createElement('p');
                 desc.className = 'artwork-desc';
                 desc.innerHTML = `${art.title || 'Untitled'}, ${art.author || art.artist || 'Unknown Artist'} <span class='art-era'>(${art.era || art.movement || 'Unknown Era'})</span>`;
-                
+
                 card.appendChild(img);
                 card.appendChild(desc);
-                
+
                 card.addEventListener('click', () => {
                     // NEW: Save the exact state and scroll position before navigating away
                     const galleryState = {
@@ -95,10 +96,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
                     window.location.href = `artwork-view.html?image=${encodeURIComponent(art.image_filename)}`;
                 });
-                
+
                 columns[index % numCols].appendChild(card);
             });
-            
+
             // Show/hide Load More button
             const loadMoreBtn = document.getElementById('loadMoreBtn');
             const endText = document.getElementById('endText');
@@ -125,7 +126,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (stateStr) {
             savedState = JSON.parse(stateStr);
             // Delete it immediately so manual refresh resets the gallery
-            sessionStorage.removeItem('galleryTempState'); 
+            sessionStorage.removeItem('galleryTempState');
         }
     } catch (e) {
         console.error("Could not parse saved state", e);
@@ -149,7 +150,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // --- SEARCH INPUT WIRING ---
     const desktopSearchInput = document.querySelector('.desktop-search input');
     const mobileSearchBtn = document.querySelector('.nav-btn[aria-label="Search Gallery"]');
-    
+
     // Sync the Search Input UI if a search term was restored
     if (desktopSearchInput && window.__gallerySearchTerm) {
         desktopSearchInput.value = window.__gallerySearchTerm;
@@ -171,7 +172,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     }
-    
+
     if (mobileSearchBtn && desktopSearchInput) {
         mobileSearchBtn.addEventListener('click', () => {
             desktopSearchInput.focus();
@@ -180,7 +181,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // --- CATEGORY WIRING ---
     const categoryItems = document.querySelectorAll('.category-item');
-    
+
     // Sync the Category Filter UI if a category was restored
     if (window.__galleryEraFilter) {
         categoryItems.forEach(item => {
@@ -228,7 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (navDrawer && navOverlay) {
             navDrawer.classList.add('active');
             navOverlay.classList.add('active');
-            document.body.style.overflow = 'hidden'; 
+            document.body.style.overflow = 'hidden';
         }
     };
 
@@ -236,11 +237,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (navDrawer && navOverlay) {
             navDrawer.classList.remove('active');
             navOverlay.classList.remove('active');
-            document.body.style.overflow = ''; 
+            document.body.style.overflow = '';
         }
     };
 
     if (openNavBtn) openNavBtn.addEventListener('click', openDrawer);
     if (closeDrawerBtn) closeDrawerBtn.addEventListener('click', closeDrawer);
-    if (navOverlay) navOverlay.addEventListener('click', closeDrawer); 
+    if (navOverlay) navOverlay.addEventListener('click', closeDrawer);
 });
