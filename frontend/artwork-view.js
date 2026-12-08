@@ -1,4 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
+    const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:5000' : '';
+
     // Back button returns to gallery
     const backBtn = document.getElementById('backToGalleryBtn');
     if (backBtn) {
@@ -34,7 +36,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (artworkImg && imageFilename) {
         artworkImg.src = `assets/art_images/${imageFilename}`;
         artworkImg.alt = imageFilename.replace(/_/g, ' ').replace(/\.[^.]+$/, '');
-        artworkImg.onload = function() {
+        artworkImg.onload = function () {
             // 1. Layout Flagging
             if (artworkImg.naturalHeight > artworkImg.naturalWidth) {
                 artworkImg.classList.add('portrait');
@@ -45,9 +47,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
             // Ambient Colors
             const customColors = {
-                "The_Swing.jpg": "#174337",            
-                "The_Declaration_of_Love.jpg": "#886A66",          
-                "The_Meeting.jpg": "#50532C", 
+                "The_Swing.jpg": "#174337",
+                "The_Declaration_of_Love.jpg": "#886A66",
+                "The_Meeting.jpg": "#50532C",
                 "Mona_Lisa.jpg": "#6A3A16",
                 "The_Lady_with_an_Ermine.jpg": "#252A45",
                 "The_Creation_of_Adam.jpg": "#826243",
@@ -58,9 +60,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 "The_Stone_Breakers.jpg": "#6B462F",
                 "Woman_Cleaning_Turnips.jpg": "#64232C",
                 "The_Raft_of_the_Medusa.jpg": "#5B4C2D",
-                "Liberty_Leading_the_People.jpg": "#424C66"                
+                "Liberty_Leading_the_People.jpg": "#424C66"
             };
-            
+
             // Hyperlink Colors
             const linkColors = {
                 "The_Swing.jpg": "#4ADE80", // Brighter green           
@@ -78,10 +80,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 "The_Raft_of_the_Medusa.jpg": "#D6B46B", // Brighter sand
                 "Liberty_Leading_the_People.jpg": "#89A7FF" // Brighter steel blue
             };
-            
+
             // Fallback color if you forget to add a painting to the list
-            const fallbackColor = "rgba(80, 80, 80, 0.4)"; 
-            
+            const fallbackColor = "rgba(80, 80, 80, 0.4)";
+
             const glowColor = customColors[imageFilename] || fallbackColor;
             rootStyles.style.setProperty('--ambient-color', glowColor);
 
@@ -95,7 +97,7 @@ document.addEventListener("DOMContentLoaded", () => {
     async function fetchAndDisplayMetadata() {
         if (!artworkImg || !imageFilename) return;
         try {
-            const res = await fetch(`http://192.168.86.172:5000/artwork_metadata?image_filename=${encodeURIComponent(imageFilename)}`);
+            const res = await fetch(`${API_BASE}/artwork_metadata?image_filename=${encodeURIComponent(imageFilename)}`);
             if (!res.ok) throw new Error('Not found');
             const data = await res.json();
             // Update title, date, author, medium, movement, description
@@ -108,10 +110,10 @@ document.addEventListener("DOMContentLoaded", () => {
             if (metaLines && data.author) metaLines[0].textContent = `Artist: ${data.author}`;
             if (mediumEl && data.medium) mediumEl.textContent = data.medium;
             if (movementEl && data.era) movementEl.textContent = data.era;
-            
+
             if (descText) descText.textContent = data.overview || data.description || data.context || 'Description unavailable.';
             window.__artworkContext = data.context || data.overview || data.description || '';
-            
+
             // --- ADDITION: Inject Docent Text ---
             const docentTextEl = document.getElementById('docentText');
             if (docentTextEl && data.docent_cta) {
@@ -121,19 +123,19 @@ document.addEventListener("DOMContentLoaded", () => {
             // --- REPLACEMENT: Parse Sources into Hyperlinks ---
             if (sourcesEl && data.sources) {
                 sourcesEl.innerHTML = ''; // Clear the "Loading..." text
-                
+
                 const linksArray = data.sources.split(';');
                 linksArray.forEach((linkString, index) => {
                     const parts = linkString.split('|');
-                    
+
                     if (parts.length === 2) {
                         const a = document.createElement('a');
                         a.href = parts[1].trim();
                         a.innerText = parts[0].trim();
                         a.target = "_blank"; // Opens in new tab
-                        
+
                         sourcesEl.appendChild(a);
-                        
+
                         // Add a comma and space between multiple links
                         if (index < linksArray.length - 1) {
                             sourcesEl.appendChild(document.createTextNode(', '));
@@ -177,26 +179,26 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 const hideOnUserScroll = () => {
                     bubble.classList.remove('show-bubble');
-                    clearTimeout(hideTimer); 
-                    window.removeEventListener('scroll', hideOnUserScroll); 
+                    clearTimeout(hideTimer);
+                    window.removeEventListener('scroll', hideOnUserScroll);
                 };
 
                 setTimeout(() => {
                     window.addEventListener('scroll', hideOnUserScroll, { once: true });
                 }, 100);
 
-            }, 600); 
+            }, 600);
         });
 
         const dismissBubble = () => bubble.classList.remove('show-bubble');
         bubble.addEventListener('click', dismissBubble);
         const docentBtnElement = document.querySelector('.docent-btn');
-        if(docentBtnElement) docentBtnElement.addEventListener('click', dismissBubble);
+        if (docentBtnElement) docentBtnElement.addEventListener('click', dismissBubble);
     }
 
 
     // --- AI Docent Slide-In Panel Logic ---
-    const topDocentBtn = document.getElementById('AIDocentBtn'); 
+    const topDocentBtn = document.getElementById('AIDocentBtn');
     const docentPanel = document.getElementById('docentPanel');
     const docentOverlay = document.getElementById('docentOverlay');
     const closeChatBtn = document.getElementById('closeChatBtn');
@@ -242,11 +244,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const appendMessage = (text, sender) => {
         const msgDiv = document.createElement('div');
         msgDiv.classList.add('chat-message', sender);
-        
+
         const bubble = document.createElement('div');
         bubble.classList.add('bubble');
-        bubble.innerHTML = text; 
-        
+        bubble.innerHTML = text;
+
         msgDiv.appendChild(bubble);
         chatHistory.insertBefore(msgDiv, loadingIndicator);
         chatHistory.scrollTop = chatHistory.scrollHeight;
@@ -259,8 +261,8 @@ document.addEventListener("DOMContentLoaded", () => {
         // Show user message & reset input/button
         appendMessage(text, 'user');
         chatInput.value = '';
-        sendBtn.disabled = true; 
-        
+        sendBtn.disabled = true;
+
         loadingIndicator.style.display = 'flex';
         chatHistory.scrollTop = chatHistory.scrollHeight;
 
@@ -271,14 +273,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 image_filename: imageFilename
             };
 
-            const response = await fetch("http://192.168.86.172:5000/chat", {
+            const response = await fetch(`${API_BASE}/chat`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(outgoingPayload)
             });
 
             const data = await response.json();
-            
+
             loadingIndicator.style.display = 'none';
 
             if (data.answer) {

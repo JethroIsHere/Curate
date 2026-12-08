@@ -1,8 +1,10 @@
 import os
 import re
+import socket
 import sqlite3
+import threading
 import unicodedata
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from qa_reader import QAReader
 
@@ -13,22 +15,32 @@ except Exception:
     util = None
     CrossEncoder = None
 
-# Ensure we always look for the DB in the same directory as this script
+# Ensure paths always resolve relative to this script regardless of working directory
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, 'artworks.db')
+FRONTEND_DIR = os.path.abspath(os.path.join(BASE_DIR, '..', 'frontend'))
 
 app = Flask(__name__)
-# Allow your specific frontend port if you want to be strict, but for debugging, allow all:
-CORS(app) 
+CORS(app)
 
-print("Initializing AI Backend...")
-try:
-    reader = QAReader()
-    print(f"✓ Model loaded from: {reader.model_path}")
-    print("Backend fully initialized and ready!")
-except Exception as e:
-    print(f"ERROR loading model in QAReader: {e}")
-    # If the model fails, we want to know immediately rather than hanging
+reader = None
+reader_error = None
+reader_ready = threading.Event()
+inference_lock = threading.Lock()
+
+
+def _init_reader():
+    global reader, reader_error
+    print("Initializing AI Backend in background...")
+    try:
+        reader = QAReader()
+        print(f"✓ Model loaded from: {reader.model_path}")
+        print("✓ AI Docent is ready!")
+    except Exception as e:
+        reader_error = str(e)
+        print(f"ERROR loading model in QAReader: {e}")
+    finally:
+        reader_ready.set()
 
 # Canonical refusal enforced across the app
 # Canonical refusal enforced across the app - Blends Docent persona with missing context apology
@@ -59,7 +71,7 @@ def _get_embed_model():
     if SentenceTransformer is None:
         return None
     try:
-        _EMBED_MODEL = SentenceTransformer('all-MiniLM-L6-v2')
+        _EMBED_MODEL = SentenceTransformer('all-MiniLM-L6-v2', local_files_only=True)
     except Exception:
         _EMBED_MODEL = None
     return _EMBED_MODEL
@@ -72,7 +84,7 @@ def _get_qa_cross_encoder():
     if CrossEncoder is None:
         return None
     try:
-        _QA_CROSS_ENCODER = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
+        _QA_CROSS_ENCODER = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', local_files_only=True)
     except Exception:
         _QA_CROSS_ENCODER = None
     return _QA_CROSS_ENCODER
@@ -328,6 +340,16 @@ def _parse_sources(raw):
     return '; '.join(out)
 
 
+@app.route('/')
+def serve_index():
+    return send_from_directory(FRONTEND_DIR, 'index.html')
+
+
+@app.route('/<path:filename>')
+def serve_frontend(filename):
+    return send_from_directory(FRONTEND_DIR, filename)
+
+
 @app.route('/artworks', methods=['GET'])
 def get_artworks():
     try:
@@ -353,11 +375,8 @@ def get_artworks():
 def get_metadata():
     image_filename = request.args.get('image_filename')
     try:
-        conn = get_db_connection()
-        artwork = conn.execute('SELECT * FROM artworks WHERE image_filename = ?', (image_filename,)).fetchone()
-        conn.close()
-        if artwork:
-            data = dict(artwork)
+        data = _lookup_artwork(image_filename)
+        if data:
             data['author'] = data.get('artist') or data.get('author')
             data['era'] = data.get('movement') or data.get('era')
             data['date'] = data.get('year') or data.get('date')
@@ -390,7 +409,17 @@ def chat():
         return jsonify({"error": "I couldn't read the artwork details on this page."}), 400
 
     clean_question = raw_question
-    raw = reader.get_answer(question=clean_question, context=context)
+
+    # Wait for background model initialization if a question arrives right after startup
+    if not reader_ready.is_set():
+        reader_ready.wait(timeout=60)
+    if reader is None:
+        err_msg = reader_error or "AI Docent model is unavailable."
+        return jsonify({"error": f"AI model failed to initialize: {err_msg}"}), 503
+
+    # 1. Let the fine-tuned model generate the response natively
+    with inference_lock:
+        raw = reader.get_answer(question=clean_question, context=context)
 
     answer_text = ''
     evidence_text = ''
@@ -400,6 +429,7 @@ def chat():
         if len(parts) > 1:
             evidence_text = parts[1].strip()
 
+    # 2. Normalize and check for standard fallback triggers
     lower_answer = _normalize(answer_text)
     if any(x in lower_answer for x in [
         "i don't have detailed information", 
@@ -409,83 +439,41 @@ def chat():
         "i am an ai docent dedicated to this gallery",
         "i can only provide information"
     ]):
-        answer_text = CANONICAL_REFUSAL
-        evidence_text = ''
-
-    if _looks_truncated_fragment(answer_text) or _looks_malformed_start(answer_text):
-        answer_text = CANONICAL_REFUSAL
-        evidence_text = ''
-
-    if answer_text == CANONICAL_REFUSAL:
         return jsonify({"answer": CANONICAL_REFUSAL, "evidence": ""})
 
-    verified = False
-    if evidence_text:
-        try:
-            row = _lookup_artwork(image_filename)
-        except Exception:
-            row = None
-
-        if row:
-            e_norm = _normalize(evidence_text)
-            for f in ['artist','year','title','context','overview','movement','description','era']:
-                val = row.get(f)
-                if val and e_norm in _normalize(val):
-                    verified = True
-                    break
-        elif context and _normalize(evidence_text) in _normalize(context):
-            verified = True
-
-    if not verified:
-        try:
-            r = _lookup_artwork(image_filename)
-        except Exception:
-            r = None
-
-        ans_norm = _normalize(answer_text)
-        if r:
-            for f in ['artist', 'year', 'title', 'medium', 'movement', 'era', 'overview', 'description', 'context']:
-                val = r.get(f)
-                if not val: continue
-                val_norm = _normalize(val)
-                if ans_norm and (ans_norm in val_norm or val_norm in ans_norm):
-                    verified = True
-                    break
-                if _context_supports_answer(answer_text, str(val)):
-                    verified = True
-                    break
-
-        if (not verified) and answer_text and context:
-            verified = _context_supports_answer(answer_text, context)
-
-    if verified and (_looks_truncated_fragment(answer_text) or _looks_malformed_start(answer_text) or not _answer_matches_question(clean_question, answer_text)):
-        verified = False
-
-    if not verified:
-        try:
-            if _semantic_supports_answer(answer_text, context, threshold=0.60):
-                verified = True
-        except Exception:
-            pass
-
-    if verified and (_looks_truncated_fragment(answer_text) or _looks_malformed_start(answer_text) or not _answer_matches_question(clean_question, answer_text)):
-        verified = False
-
-    if not verified:
-        answer_text = CANONICAL_REFUSAL
-        evidence_text = ''
-
-    if answer_text == CANONICAL_REFUSAL:
+    # 3. Handle structural issues (Truncation or malformed starts)
+    if _looks_truncated_fragment(answer_text) or _looks_malformed_start(answer_text) or not answer_text:
+        # If the generative output glitched, try the extractive regex fallback as a backup
         fallback = _extractive_context_fallback(clean_question, context)
-        if fallback and (not _looks_truncated_fragment(fallback)) and _context_supports_answer(fallback, context):
-            answer_text = fallback
-            evidence_text = fallback
+        if fallback and (not _looks_truncated_fragment(fallback)):
+            return jsonify({"answer": fallback, "evidence": fallback})
+        return jsonify({"answer": CANONICAL_REFUSAL, "evidence": ""})
 
+    # 4. TRUST THE GENERATIVE MODEL: If it passed structural checks, ship it to the frontend!
     return jsonify({"answer": answer_text, "evidence": evidence_text})
+
+
+def _get_lan_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # Queries OS routing table for active Wi-Fi/hotspot IP without sending traffic
+        s.connect(('10.255.255.255', 1))
+        return s.getsockname()[0]
+    except Exception:
+        return '127.0.0.1'
+    finally:
+        s.close()
+
 
 if __name__ == '__main__':
     from waitress import serve
-    print("Starting server with Waitress on http://0.0.0.0:5000 ...")
-    # Waitress does not use reloaders or extra watcher processes. 
-    # It just runs your app.
+    threading.Thread(target=_init_reader, daemon=True).start()
+
+    lan_ip = _get_lan_ip()
+    print("\n" + "=" * 54)
+    print("  Curate is live!")
+    print("  Local (this PC):       http://localhost:5000")
+    print(f"  Network (Wi-Fi/Phone): http://{lan_ip}:5000")
+    print("=" * 54 + "\n")
+
     serve(app, host='0.0.0.0', port=5000)
